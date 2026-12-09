@@ -6,20 +6,23 @@
  *   peer-mail send [--swarm L] <to|all> <message…> sent as "human"
  *   peer-mail history [--swarm L] <name> [--limit N]
  *   peer-mail graph [--port N]                     serve the graph view (stops a minute after its page closes)
+ *   peer-mail view [--swarm L] [hub]               open or focus a running hub's swarm view beside its herdr pane
  *
  * `--swarm` names a swarm by its label; send and history need it when there are several.
  * Uses the same directory as the extension (PEER_MAIL_DIR, default ~/.omp/peer-mail).
  */
 import { parseArgs } from "node:util";
 import { DEFAULT_GRAPH_PORT, serveGraph } from "./graph";
-import { HUMAN, type Phase, Swarm } from "./transport";
+import { showView, viewHub } from "./herdr";
+import { defaultRoot, type HerdrPane, HUMAN, type Phase, Swarm } from "./transport";
 import { codeVersion } from "./version";
 
 const USAGE = `usage:
   peer-mail list [--swarm LABEL]
   peer-mail send [--swarm LABEL] <to|all> <message...>
   peer-mail history [--swarm LABEL] <name> [--limit N]
-  peer-mail graph [--port N]`;
+  peer-mail graph [--port N]
+  peer-mail view [--swarm LABEL] [hub]`;
 
 const { positionals, values } = parseArgs({
 	allowPositionals: true,
@@ -66,7 +69,7 @@ function list(swarm: Swarm, phase: Phase): void {
 	}
 }
 
-function run(): void {
+async function run(): Promise<void> {
 	switch (command) {
 		case "graph":
 			serveGraph(undefined, Number(values.port));
@@ -91,13 +94,30 @@ function run(): void {
 			}
 			return;
 		}
+		case "view": {
+			const [name] = rest;
+			const hubs = chosen().flatMap(swarm =>
+				swarm
+					.peers()
+					.filter(peer => peer.hub === null && peer.herdr && swarm.isOnline(peer) && (!name || peer.name === name))
+					.map(peer => ({ peer, title: `${swarm.phase()?.label}/${peer.name}` })),
+			);
+			if (hubs.length === 0) {
+				throw new Error(`No hub${name ? ` "${name}"` : ""} is running in herdr: relaunch its session (omp --resume) and run /swarm in it, which opens its view too.`);
+			}
+			if (hubs.length > 1) throw new Error(`Several hubs are running in herdr (${hubs.map(hub => hub.title).join(", ")}): pick one with --swarm and its name.`);
+			const [{ peer, title }] = hubs;
+			await showView(defaultRoot(), await viewHub(peer.herdr as HerdrPane, peer.pid as number), true);
+			console.log(`swarm view of ${title}: beside its pane ${peer.herdr?.pane}`);
+			return;
+		}
 		default:
 			throw new Error(USAGE);
 	}
 }
 
 try {
-	run();
+	await run();
 } catch (error) {
 	console.error((error as Error).message);
 	process.exit(1);

@@ -29,13 +29,12 @@
  * Background jobs are never touched. Roles come from the prompt, and an agent can rename itself.
  */
 import { spawn } from "node:child_process";
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { isToolCallEventType } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { DEFAULT_GRAPH_PORT, graphRunning } from "./graph";
-import { focusPluginPane, inHerdr, openAgentPane, openViewPane, paneExists, type ViewRecord, viewRecordPath } from "./herdr";
+import { inHerdr, openAgentPane, showView } from "./herdr";
 import { chooseSwarm, formatForAgent, type Identity, Membership, POLL_MS, swarmName } from "./inbox";
 import { openSplit, type SplitDirection, splitUnavailable } from "./kitty";
 import {
@@ -60,12 +59,10 @@ import {
 	HEARTBEAT_MS,
 	type Message,
 	type PlanTask,
-	readJson,
 	StalePhaseError,
 	type Step,
 	Swarm,
 	taskDone,
-	writeJson,
 } from "./transport";
 import { codeVersion } from "./version";
 
@@ -127,25 +124,10 @@ export default function peerMail(pi: ExtensionAPI) {
 		return steps?.length ? `${steps.filter(step => step.done).length}/${steps.length} steps` : "no steps yet";
 	}
 
-	/**
-	 * Open the hub's swarm view to the right of its pane, keeping focus where it is; a view already
-	 * open in its workspace is pointed at this hub instead. `focus` then brings the view to the front.
-	 */
-	async function showView(focus: boolean): Promise<void> {
-		const file = viewRecordPath(root, process.env.HERDR_SOCKET_PATH as string, process.env.HERDR_WORKSPACE_ID as string);
-		const record = readJson<ViewRecord>(file);
-		if (record && (await paneExists(record.pane))) {
-			writeJson(file, { ...record, hubPid: process.pid });
-			if (focus) await focusPluginPane(record.pane);
-			return;
-		}
-		// A record of a closed pane would make the new view think it was replaced.
-		fs.rmSync(file, { force: true });
-		const env: Record<string, string> = { PEER_MAIL_VIEW: file };
-		if (process.env.PEER_MAIL_DIR) env.PEER_MAIL_DIR = process.env.PEER_MAIL_DIR;
-		const pane = await openViewPane(process.env.HERDR_PANE_ID as string, env);
-		writeJson(file, { pane, hubPid: process.pid } satisfies ViewRecord);
-		if (focus) await focusPluginPane(pane);
+	/** Open this hub's swarm view beside its pane, or point the one open in its workspace at it (herdr.ts showView). */
+	function showOwnView(focus: boolean): Promise<void> {
+		const { HERDR_SOCKET_PATH, HERDR_WORKSPACE_ID, HERDR_PANE_ID } = process.env as Record<string, string>;
+		return showView(root, { socket: HERDR_SOCKET_PATH, workspace: HERDR_WORKSPACE_ID, pane: HERDR_PANE_ID, pid: process.pid }, focus);
 	}
 
 	function showStatus(ctx: ExtensionContext) {
@@ -413,7 +395,7 @@ export default function peerMail(pi: ExtensionAPI) {
 			if (hub === null) {
 				// The hub's view opens beside it without taking focus; closed, it stays closed until /swarm-view.
 				if (inHerdr()) {
-					showView(false).catch((error: Error) => ctx.ui.notify(`peer-mail: the swarm view didn't open (${error.message}); try /swarm-view.`, "warning"));
+					showOwnView(false).catch((error: Error) => ctx.ui.notify(`peer-mail: the swarm view didn't open (${error.message}); try /swarm-view.`, "warning"));
 				}
 				brief(hubBriefing(member, back));
 			} else {
@@ -1084,7 +1066,7 @@ export default function peerMail(pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			if (!inHerdr()) return ctx.ui.notify("peer-mail: the swarm view needs this session to run in herdr.", "warning");
 			if (!membership || membership.hub !== null) return ctx.ui.notify("peer-mail: only a hub has a swarm view.", "warning");
-			await showView(true).catch((error: Error) => ctx.ui.notify(`peer-mail: the swarm view didn't open: ${error.message}`, "error"));
+			await showOwnView(true).catch((error: Error) => ctx.ui.notify(`peer-mail: the swarm view didn't open: ${error.message}`, "error"));
 		},
 	});
 

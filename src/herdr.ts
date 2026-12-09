@@ -10,9 +10,10 @@
  * and names it, so the name follows the agent if the user moves its pane.
  */
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import type { SplitDirection } from "./kitty";
-import type { HerdrPane } from "./transport";
+import { type HerdrPane, readJson, writeJson } from "./transport";
 
 const BIN = process.env.HERDR_BIN_PATH || "herdr";
 /** Below this a split would leave a pane too small to work in. */
@@ -228,42 +229,85 @@ export async function focusPane(target: HerdrPane): Promise<void> {
 
 /** The herdr plugin this directory is (herdr-plugin.toml), and its view pane: Blueprint, in view/. */
 const VIEW_PLUGIN = "peer-mail.view";
+/** The module that pane's command runs: a pane with it in the foreground is showing the view. */
+const VIEW_MODULE = "herdr_blueprint";
 
 /** Which pane shows a herdr workspace's swarm view, and the hub it follows (by pid, so renames don't lose it). */
-export interface ViewRecord {
+interface ViewRecord {
 	pane: string;
 	hubPid: number;
 }
 
+/** A hub as its view needs it: its pane, that pane's workspace and herdr server, and the pid the view follows. */
+export interface ViewHub {
+	socket: string;
+	workspace: string;
+	pane: string;
+	pid: number;
+}
+
+/** A running member as the hub of a view: its pane and workspace as herdr has them now. */
+export async function viewHub(member: HerdrPane, pid: number): Promise<ViewHub> {
+	const { agent } = await herdr(["agent", "get", member.agent ?? member.pane], member.socket);
+	return { socket: member.socket, workspace: agent.workspace_id, pane: agent.pane_id, pid };
+}
+
 /** Where the view of a herdr workspace is recorded: beside the mailbox, outside the swarm directory /startswarm clears. */
-export function viewRecordPath(root: string, socket: string, workspace: string): string {
+function viewRecordPath(root: string, socket: string, workspace: string): string {
 	const server = createHash("sha256").update(socket).digest("hex").slice(0, 8);
 	return path.join(root, "views", `${server}-${workspace.replace(/[^A-Za-z0-9_.-]/g, "_")}.json`);
 }
 
 /**
- * Open the swarm view to the right of the hub's pane `beside`, keeping focus where it is. Returns
- * its pane id. Blueprint sends a note about a box to the pane it was opened next to: the hub.
+ * Open the hub's swarm view to the right of its pane, keeping focus where it is; a view already
+ * open in its workspace is pointed at this hub instead. `focus` then brings the view to the front.
  */
-export async function openViewPane(beside: string, env: Record<string, string>): Promise<string> {
-	const envArgs = Object.entries({ ...env, BLUEPRINT_SOURCE_PANE: beside }).flatMap(([key, value]) => ["--env", `${key}=${value}`]);
-	const result = await herdr([
-		"plugin", "pane", "open", "--plugin", VIEW_PLUGIN, "--entrypoint", "view", "--placement", "split",
-		"--direction", "right", "--target-pane", beside, ...envArgs, "--no-focus",
-	]);
+export async function showView(root: string, hub: ViewHub, focus: boolean): Promise<void> {
+	const file = viewRecordPath(root, hub.socket, hub.workspace);
+	const record = readJson<ViewRecord>(file);
+	if (record && (await viewRunning(record.pane, hub.socket))) {
+		writeJson(file, { ...record, hubPid: hub.pid });
+		if (focus) await focusPluginPane(record.pane, hub.socket);
+		return;
+	}
+	// A record of a pane without the view would make the new view think it was replaced.
+	fs.rmSync(file, { force: true });
+	const env: Record<string, string> = { PEER_MAIL_VIEW: file };
+	if (process.env.PEER_MAIL_DIR) env.PEER_MAIL_DIR = process.env.PEER_MAIL_DIR;
+	const pane = await openViewPane(hub, env);
+	writeJson(file, { pane, hubPid: hub.pid } satisfies ViewRecord);
+	if (focus) await focusPluginPane(pane, hub.socket);
+}
+
+/**
+ * Open the swarm view to the right of the hub's pane, keeping focus where it is. Returns its pane
+ * id. Blueprint sends a note about a box to the pane it was opened next to: the hub.
+ */
+async function openViewPane(hub: ViewHub, env: Record<string, string>): Promise<string> {
+	const envArgs = Object.entries({ ...env, BLUEPRINT_SOURCE_PANE: hub.pane }).flatMap(([key, value]) => ["--env", `${key}=${value}`]);
+	const result = await herdr(
+		[
+			"plugin", "pane", "open", "--plugin", VIEW_PLUGIN, "--entrypoint", "view", "--placement", "split",
+			"--direction", "right", "--target-pane", hub.pane, ...envArgs, "--no-focus",
+		],
+		hub.socket,
+	);
 	return result.plugin_pane.pane.pane_id;
 }
 
 /** Bring a plugin pane (the swarm view) to the front. */
-export async function focusPluginPane(pane: string): Promise<void> {
-	await herdr(["plugin", "pane", "focus", pane]);
+async function focusPluginPane(pane: string, socket: string): Promise<void> {
+	await herdr(["plugin", "pane", "focus", pane], socket);
 }
 
-/** Whether `pane` still exists on this session's herdr server. */
-export async function paneExists(pane: string): Promise<boolean> {
+/**
+ * Whether `pane` is showing the swarm view. Its id alone doesn't say: a herdr that restarted
+ * brings the view's pane back under the same id, as a plain shell.
+ */
+async function viewRunning(pane: string, socket: string): Promise<boolean> {
 	try {
-		await herdr(["pane", "get", pane]);
-		return true;
+		const { process_info } = await herdr(["pane", "process-info", "--pane", pane], socket);
+		return process_info.foreground_processes.some((running: { argv: string[] }) => running.argv.includes(VIEW_MODULE));
 	} catch (error) {
 		if (error instanceof HerdrError && error.code === "pane_not_found") return false;
 		throw error;

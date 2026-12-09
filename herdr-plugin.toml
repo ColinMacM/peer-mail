@@ -1,11 +1,12 @@
 id = "peer-mail.view"
 name = "Swarm view"
 version = "0.2.0"
-min_herdr_version = "0.9.3"
+# 0.9.5 is the version `pane process-info` was used with (src/herdr.ts viewRunning).
+min_herdr_version = "0.9.5"
 description = "A peer-mail hub's agents and plan, live, beside the hub (Blueprint, view/)"
 platforms = ["macos", "linux"]
 
-# Opened by the hub (src/herdr.ts openViewPane) with PEER_MAIL_VIEW set to its record file and
+# Opened by the hub or `peer-mail view` (src/herdr.ts showView) with PEER_MAIL_VIEW set to its record file and
 # BLUEPRINT_SOURCE_PANE to the hub's pane. Needs `uv sync` in view/ once (see README).
 [[panes]]
 id = "view"

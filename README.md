@@ -133,7 +133,7 @@ The hub plans; its agents expand. This is enforced by the tools rather than left
 
 A hub in herdr owns a live view of its swarm, in a pane to the right of its own: [Blueprint](https://github.com/chappse6/herdr-blueprint) (MIT, by Seeun Park), integrated whole in `view/` and changed to show the swarm. The hub draws the first part with its plan and each agent goes on from its tasks with its steps; peer-mail turns both into the drawing, so it costs no tokens beyond those two tools.
 
-- It opens by itself when a hub in herdr starts or joins the swarm, without taking focus; a view already open in that workspace is pointed at the new hub instead. Close it (`q`) and it stays closed; `/swarm-view` reopens it (or focuses it).
+- It opens by itself when a hub in herdr starts or joins the swarm, without taking focus; a view already open in that workspace is pointed at the new hub instead. Close it (`q`) and it stays closed; `/swarm-view` reopens it (or focuses it), and so does `peer-mail view` from a shell ([From a shell](#from-a-shell)). A herdr that restarted brings the view's pane back as a plain shell: that pane no longer counts as the view, so a new one opens beside the hub (close the leftover shell yourself).
 - It looks like Blueprint because it is Blueprint: a Markdown document with the swarm's summary, a Mermaid diagram drawn by termaid, and a table of the agents (status, current step, model, mail). The diagram is drawn in two parts, both left to right. The hub's part comes from its plan: the hub, its agents, and the tasks it gave each (`t1`, `t2`, …), with an arrow from each task to the tasks that wait for it; tasks the hub keeps (unassigned, or assigned to itself) hang off the hub on a dashed arrow, and an agent the plan names but that hasn't been spawned shows as "not started". Each agent's part goes on from its task's box: the steps it drew the task out into with `peer_steps` (`✓` done, `▸` next), in the task's row, a branch (`after`) on the row below, and steps tied to code with `code` carry a `%% code:` line like any Blueprint diagram (so `c` in point mode opens that code). Each task's boxes stay in its agent's rows: peer-mail places every box itself and termaid routes the arrows.
 - A big swarm folds its oldest work so the diagram stays drawable: Blueprint draws a diagram of at most 10,000 characters and shows a longer one as text, so past 8,000 the view leaves out, one at a time and oldest first in the plan's order, the steps of done tasks, then agents that aren't working and whose tasks are all done (one box, `name · finished · ✓ 3 tasks`), then the done steps of open tasks, and last the steps of open tasks, until it fits. The summary line says what was folded; clicking a folded box still shows all of it.
 - A new version changes only what changed: blocks of the page whose text is the same stay as they are (a status that only shows in the table leaves the diagram alone), the page keeps its scroll position and point-mode selection, and a new diagram is drawn before it is swapped in, so it never flashes Blueprint's "Drawing diagram…" placeholder. A change that leaves the diagram as it was (the table's Now column changes with every tool call) goes up at most every 2 s. A swarm that doesn't change draws nothing.
@@ -183,6 +183,13 @@ New omp sessions load it; restart running ones.
 bun src/cli.ts list                                  # every swarm: its label, members online or not, mail waiting
 bun src/cli.ts send --swarm 2.0.0 reviewer "status?" # message a member as "human" (--swarm needed when there are several)
 bun src/cli.ts history --swarm 2.0.0 reviewer        # what a member has received
+bun src/cli.ts view                                  # open or focus a running hub's swarm view beside its herdr pane
+```
+
+`view` is for a view that is gone while its hub runs: closed, or lost when herdr restarted. With several hubs running in herdr it takes the hub's name, and `--swarm` for its swarm; a hub that isn't running has to be relaunched first (`omp --resume`, then `/swarm`, which opens its view). `bun link` in this directory puts the CLI on your PATH as `peer-mail`:
+
+```bash
+peer-mail view
 ```
 
 ## How it works
