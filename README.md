@@ -13,6 +13,7 @@ An omp extension that lets omp sessions on one machine message each other throug
 | `/swarm-leave` | Leaves the swarm; the session is isolated again |
 | `/swarm-graph` | Opens the graph view in the browser |
 | `/peer-name [name]` | Shows or changes this session's name in the swarm |
+| `/peer-public <message>` | Says `<message>` to the agent in this window and copies it to its hub; whatever else you tell an agent stays with it |
 
 Swarms run side by side, each named by its label: a member mails only within its own swarm, and `/startswarm` touches only the swarm it names. Roles go in the prompt:
 
@@ -62,7 +63,7 @@ A hub hears once when one of its agents goes offline: `{"offline":"tester","why"
 
 On this machine a member counts as online while its process runs, whatever its last heartbeat. When the Mac slept, every heartbeat came back late, and the hub used to get "stopped responding" notices, repeatedly, for agents that were idle and fine.
 
-When you talk to a spawned agent in its own window, by typing to it or answering one of its question boxes, its hub gets a quiet copy: `{"from":"ui","id":…,"user":"<your words>"}` with the body `the user said this to me directly`. The copy joins the hub's next turn without interrupting it, so the hub's plan and its other agents' instructions don't drift.
+What you tell a spawned agent in its own window, by typing to it or answering one of its question boxes, stays with that agent: its hub gets no copy, and the agent's briefing tells it not to quote or retell your words to the hub unless you say to. `/peer-public <message>` says the message to the agent and sends its hub a quiet copy: `{"from":"ui","id":…,"user":"<your words>"}` with the body `the user said this to me directly`. The copy joins the hub's next turn without interrupting it, so the hub's plan and its other agents' instructions don't drift. A hub or an isolated session has no hub to copy to, so `/peer-public` is refused there.
 
 `peer_list` shows each member's state without interrupting it, for example `thinking 12s`, `running bash: Run tests 3m; 2 background jobs`, `idle 40s`, or `offline 5m (closed by the user)`. It also shows:
 - `unread`: mail sent to the member that it hasn't received yet, so nobody resends it;

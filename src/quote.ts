@@ -22,9 +22,9 @@ function textOf(content: string | readonly { type: string; text?: string }[]): s
  * sends for the session, like a spawned agent's task, are attributed to the agent) or an answer
  * they gave in a question box.
  */
-export function userSaid(message: AgentMessage): { words: string; how: "said" | "answered" } | undefined {
-	if (message.role === "user" && message.attribution !== "agent") return { words: textOf(message.content), how: "said" };
-	if (message.role === "toolResult" && message.toolName === "ask" && !message.isError) return { words: textOf(message.content), how: "answered" };
+function userSaid(message: AgentMessage): string | undefined {
+	if (message.role === "user" && message.attribution !== "agent") return textOf(message.content);
+	if (message.role === "toolResult" && message.toolName === "ask" && !message.isError) return textOf(message.content);
 	return undefined;
 }
 
@@ -32,7 +32,7 @@ export function userSaid(message: AgentMessage): { words: string; how: "said" | 
 export function userWords(session: ReadonlySessionManager): string[] {
 	return session.getBranch().flatMap(entry => {
 		const said = entry.type === "message" ? userSaid(entry.message) : undefined;
-		return said ? [said.words] : [];
+		return said === undefined ? [] : [said];
 	});
 }
 

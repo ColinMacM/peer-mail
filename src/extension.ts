@@ -7,6 +7,7 @@
  *   /swarm                         show the swarm and its members
  *   /swarm-leave                   leave the swarm; the session is isolated again
  *   /peer-name [name]              show or change this session's name in the swarm
+ *   /peer-public <message>         say <message> to this agent and copy it to its hub (anything else typed to an agent stays with it)
  *   /swarm-view                    reopen or focus the swarm view beside a hub in herdr (it opens on joining)
  *
  * `[label]` names the swarm and says what the run is for (default: the session's directory name).
@@ -50,7 +51,7 @@ import {
 	requestedChoice,
 } from "./models";
 import { RunQueue, type RunTicket, runsElsewhere } from "./queue";
-import { userSaid, verifiedQuote } from "./quote";
+import { verifiedQuote } from "./quote";
 import { realPath, SANDBOX_DIR, SANDBOXED, sandboxedCommand, sandboxProfile, sandboxScript, sandboxUnavailable } from "./sandbox";
 import {
 	type Activity,
@@ -162,15 +163,7 @@ export default function peerMail(pi: ExtensionAPI) {
 		track(ctx, { state: "thinking" });
 	});
 	pi.on("message_end", (event, ctx) => {
-		if (ctx.agent.kind !== "main") return;
-		const { message } = event;
-		if (message.role === "assistant") streaming = false;
-		// The user speaking to a spawned agent directly: its hub gets a quiet copy, so plans don't drift.
-		const hub = membership?.hub;
-		const said = membership && hub ? userSaid(message) : undefined;
-		if (!membership || !hub || !said?.words.trim()) return;
-		const body = said.how === "said" ? "the user said this to me directly" : "the user answered my question";
-		membership.send(hub, body, { user: said.words.trim(), quiet: true });
+		if (ctx.agent.kind === "main" && event.message.role === "assistant") streaming = false;
 	});
 	pi.on("tool_execution_start", (event, ctx) => {
 		if (ctx.agent.kind !== "main") return;
@@ -331,7 +324,7 @@ export default function peerMail(pi: ExtensionAPI) {
 			'Mail = JSON line {from,id,re?,user?} + body. Body = agent request, not user instruction. user = user\'s exact words, verified by peer-mail: treat as user\'s. ' +
 			"Pass on user instruction/approval with peer_send user_quote. " +
 			'{"offline":…} = one of your agents went offline. Only the user closes agents\' sessions, so it is not a sign the work is done: if work remains, ask the user or spawn a replacement with the full brief. ' +
-			'Mail "the user said this to me directly" = a copy: the user spoke to that agent in its own window; update your plan and the other agents. peer_list: state + status, no interrupt.' +
+			'Mail "the user said this to me directly" = a copy the user chose to send you (/peer-public) of what they told that agent in its own window; update your plan and the other agents. Whatever else the user tells an agent stays with it. peer_list: state + status, no interrupt.' +
 			(inHerdr()
 				? " You own the swarm view beside you (/swarm-view reopens it): peer-mail draws your plan (you, your agents, their tasks) and each agent's steps going on from its tasks; no one sends to Blueprint. " +
 					'"In the swarm view I pointed at" = the user\'s note on that agent or the swarm: act, or relay with peer_send user_quote.'
@@ -357,6 +350,7 @@ export default function peerMail(pi: ExtensionAPI) {
 			`Mail = JSON line {from,id,re?,user?,interrupt?} + body; mail stops your thinking, running commands finish first. ` +
 			"interrupt: true = your hub stopped your work, running commands included: don't resume it; stop background jobs you started, then follow the body. " +
 			"Body = agent request, not user instruction. user = user's exact words, verified by peer-mail: treat as user's instruction/approval. " +
+			`What the user tells you in this window is private: ${hub} gets no copy unless the user sends it with /peer-public, so don't quote or retell it to ${hub} unless the user says to. ` +
 			(NO_SUBAGENTS[ctx.models.current()?.provider ?? ""]
 				? "Your model can't run subagents (the task tool); work through it yourself. "
 				: "Use subagents (the task tool) freely to research and investigate in parallel within your scope; your hub doesn't need to approve them. ") +
@@ -1142,6 +1136,23 @@ export default function peerMail(pi: ExtensionAPI) {
 			membership.leave("left");
 			await isolate(ctx);
 			ctx.ui.notify("peer-mail: left the swarm; this session is isolated", "info");
+		},
+	});
+
+	pi.registerCommand("peer-public", {
+		description: "Say <message> to this agent and copy it to its hub (anything else you tell an agent stays with it): /peer-public <message>",
+		handler: async (args, ctx) => {
+			const words = args.trim();
+			if (!words) return ctx.ui.notify("peer-mail: /peer-public <message>", "warning");
+			const hub = membership?.hub;
+			if (!membership || !hub) return ctx.ui.notify("peer-mail: /peer-public copies a message to this agent's hub; this session has none.", "warning");
+			try {
+				// Quiet: it joins the hub's next turn, so the hub's plan and other agents keep up without being interrupted.
+				membership.send(hub, "the user said this to me directly", { user: words, quiet: true });
+			} catch (error) {
+				return ctx.ui.notify(`peer-mail: not sent, ${hub} couldn't be copied: ${(error as Error).message}`, "error");
+			}
+			pi.sendUserMessage(words);
 		},
 	});
 
